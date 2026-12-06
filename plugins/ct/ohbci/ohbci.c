@@ -252,13 +252,8 @@ void GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_FreeData(GWEN_UNUSED void *bp, void *p)
 
 static void _ohbciWipeBuf(GWEN_BUFFER *buf)
 {
-  if (buf) {
-    char *s=GWEN_Buffer_GetStart(buf);
-    uint32_t n=GWEN_Buffer_GetUsedBytes(buf);
-
-    if (s && n)
-      _ohbciWipeMem(s, n);
-  }
+  if (buf)
+    GWEN_Buffer_OverwriteContent(buf, 0);
 }
 
 

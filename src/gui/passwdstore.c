@@ -60,13 +60,8 @@ static void _passwdStoreWipeMem(void *ptr, size_t len)
 
 static void _passwdStoreWipeBuf(GWEN_BUFFER *buf)
 {
-  if (buf) {
-    char *s=GWEN_Buffer_GetStart(buf);
-    uint32_t n=GWEN_Buffer_GetUsedBytes(buf);
-
-    if (s && n)
-      _passwdStoreWipeMem(s, n);
-  }
+  if (buf)
+    GWEN_Buffer_OverwriteContent(buf, 0);
 }
 
 
