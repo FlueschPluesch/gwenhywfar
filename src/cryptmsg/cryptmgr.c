@@ -35,14 +35,8 @@ GWEN_INHERIT_FUNCTIONS(GWEN_CRYPTMGR)
 
 static void _cryptMgrWipeBuf(GWEN_BUFFER *buf)
 {
-  if (buf) {
-    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
-    if (used) {
-      volatile unsigned char *p=(volatile unsigned char *)GWEN_Buffer_GetStart(buf);
-      while (used--)
-        *p++=0;
-    }
-  }
+  if (buf)
+    GWEN_Buffer_OverwriteContent(buf, 0);
 }
 
 
