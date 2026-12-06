@@ -468,10 +468,11 @@ int _checkPlugin(GWEN_PLUGIN *pl, GWEN_BUFFER *typeName, GWEN_BUFFER *tokenName,
 			  GWEN_LoggerLevel_Info,
 			  I18N("Plugin \"%s\": Unexpected error (%d)"),
 			  GWEN_Plugin_GetName(pl), rv);
+    GWEN_Buffer_free(lTokenName);
     return GWEN_ERROR_GENERIC;
-    break;
   } /* switch */
 
+  GWEN_Buffer_free(lTokenName);
   return 0;
 }
 

@@ -364,21 +364,27 @@ int GWEN_SyncIo_Tls__readFile(const char *fname, GWEN_BUFFER *buf)
     return GWEN_ERROR_IO;
 
   while (!feof(f)) {
+    size_t nread;
     int rv;
 
-    GWEN_Buffer_AllocRoom(buf, 512);
-    rv=fread(GWEN_Buffer_GetPosPointer(buf), 1, 512, f);
-    if (rv==0)
-      break;
-    else if (rv<0) {
+    rv=GWEN_Buffer_AllocRoom(buf, 512);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      fclose(f);
+      return rv;
+    }
+    nread=fread(GWEN_Buffer_GetPosPointer(buf), 1, 512, f);
+    if (nread>0) {
+      GWEN_Buffer_IncrementPos(buf, (uint32_t)nread);
+      GWEN_Buffer_AdjustUsedBytes(buf);
+    }
+    if (ferror(f)) {
       DBG_INFO(GWEN_LOGDOMAIN, "fread(%s): %s", fname, strerror(errno));
       fclose(f);
       return GWEN_ERROR_IO;
     }
-    else {
-      GWEN_Buffer_IncrementPos(buf, rv);
-      GWEN_Buffer_AdjustUsedBytes(buf);
-    }
+    if (nread==0)
+      break;
   }
   fclose(f);
   return 0;
@@ -1328,6 +1334,9 @@ int GWEN_SyncIo_Tls_Prepare(GWEN_SYNCIO *sio)
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_TLS, sio);
   assert(xio);
 
+  if (xio->prepared)
+    GWEN_SyncIo_Tls_UndoPrepare(sio);
+
   lflags=GWEN_SyncIo_GetFlags(sio);
   DBG_INFO(GWEN_LOGDOMAIN, "Preparing SSL (%08x)", lflags);
 
@@ -1750,6 +1759,9 @@ int GWEN_SyncIo_Tls_Prepare(GWEN_SYNCIO *sio)
   assert(sio);
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_TLS, sio);
   assert(xio);
+
+  if (xio->prepared)
+    GWEN_SyncIo_Tls_UndoPrepare(sio);
 
   lflags=GWEN_SyncIo_GetFlags(sio);
   DBG_INFO(GWEN_LOGDOMAIN, "Preparing SSL (%08x)", lflags);

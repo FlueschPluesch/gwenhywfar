@@ -1103,7 +1103,7 @@ int GWEN_Crypt_Token_InsertCorrectToken(GWEN_CRYPT_TOKEN *ct, uint32_t gid)
              I18N("Please insert the correct security disc\nfor %s"
                   "<html>"
                   "Please insert the correct security disc for <i>%s</i>"
-                  "</html>"), dname, dname);
+                  "</html>"), dname?dname:"", dname?dname:"");
   else {
     if (dname && *dname) {
       snprintf(buffer, sizeof(buffer)-1,
@@ -1124,7 +1124,7 @@ int GWEN_Crypt_Token_InsertCorrectToken(GWEN_CRYPT_TOKEN *ct, uint32_t gid)
                I18N("Please insert the correct chipcard\nfor %s"
                     "<html>"
                     "Please insert the correct chipcard for <i>%s</i>"
-                    "</html>"), dname, dname);
+                    "</html>"), dname?dname:"", dname?dname:"");
   }
 
   rv=GWEN_Gui_MessageBox(GWEN_GUI_MSG_FLAGS_TYPE_WARN |

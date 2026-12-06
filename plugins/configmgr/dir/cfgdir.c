@@ -51,6 +51,8 @@ GWEN_CONFIGMGR *GWEN_ConfigMgrDir_Factory(GWEN_UNUSED GWEN_PLUGIN *pl, const cha
   GWEN_CONFIGMGR *cfg;
 
   cfg=GWEN_ConfigMgrDir_new(url);
+  if (cfg==NULL)
+    return NULL;
   GWEN_ConfigMgr_SetGetGroupFn(cfg, GWEN_ConfigMgrDir_GetGroup);
   GWEN_ConfigMgr_SetSetGroupFn(cfg, GWEN_ConfigMgrDir_SetGroup);
   GWEN_ConfigMgr_SetHasGroupFn(cfg, GWEN_ConfigMgrDir_HasGroup);

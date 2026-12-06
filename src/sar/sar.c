@@ -1066,8 +1066,10 @@ int GWEN_Sar_ScanFile(GWEN_SAR *sr)
       }
       if (GWEN_SarFileHeader_GetFileType(lastHeader)!=GWEN_SarFileHeader_FType_SymLink &&
           GWEN_SarFileHeader_GetFileSize(lastHeader)!=tagLength) {
+        const char *hdrPath=GWEN_SarFileHeader_GetPath(lastHeader);
+
         DBG_ERROR(GWEN_LOGDOMAIN, "File size in header and in archive differ (%s: hs=%lu, ts=%lu)",
-                  GWEN_SarFileHeader_GetPath(lastHeader),
+                  hdrPath?hdrPath:"(empty)",
                   (unsigned long int) GWEN_SarFileHeader_GetFileSize(lastHeader),
                   (unsigned long int) tagLength);
         GWEN_Buffer_free(mbuf);
@@ -1305,9 +1307,10 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
           if (!checkOnly) {
             GWEN_SyncIo_Disconnect(sio);
             GWEN_SyncIo_free(sio);
+            unlink(fname);
           }
           GWEN_MDigest_free(md);
-          return rv;
+          return GWEN_ERROR_INTERNAL;
         }
 
         bytesDone+=bs;
@@ -2404,7 +2407,7 @@ int GWEN_Sar_SignArchive(const char *inFile, const char *signer, GWEN_CRYPT_KEY 
   sr=GWEN_Sar_new();
   rv=GWEN_Sar_OpenArchive(sr, inFile,
                           GWEN_SyncIo_File_CreationMode_OpenExisting,
-                          GWEN_SYNCIO_FILE_FLAGS_READ);
+                          GWEN_SYNCIO_FILE_FLAGS_READ | GWEN_SYNCIO_FILE_FLAGS_WRITE);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_Sar_free(sr);

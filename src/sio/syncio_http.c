@@ -140,6 +140,10 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Connect(GWEN_SYNCIO *sio)
 
   GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
   GWEN_SyncIo_Http_SetReadIdle(sio);
+  xio->writeMode=GWEN_SyncIo_Http_Mode_Idle;
+  xio->currentReadChunkSize=-1;
+  xio->currentReadBodySize=-1;
+  xio->currentWriteBodySize=-1;
 
   return 0;
 }
@@ -272,6 +276,7 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Read(GWEN_SYNCIO *sio,
       rv2=GWEN_SyncIo_Http_ReadLine(sio, tbuf);
       if (rv2<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv2);
+        xio->readMode=GWEN_SyncIo_Http_Mode_Error;
         GWEN_Buffer_free(tbuf);
         return rv2;
       }
@@ -379,6 +384,12 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Write(GWEN_SYNCIO *sio,
       return rv;
     }
     if (size==0) {
+      /* terminate final 0-size chunk with empty trailer line (CRLF) */
+      rv=GWEN_SyncIo_WriteForced(baseIo, (const uint8_t *) "\r\n", 2);
+      if (rv<0) {
+        xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
+        return rv;
+      }
       /* chunksize is 0, body ended */
       GWEN_SyncIo_Http_SetWriteIdle(sio);
       return 0;
@@ -389,12 +400,19 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Write(GWEN_SYNCIO *sio,
   }
 
   if (xio->writeMode==GWEN_SyncIo_Http_Mode_Chunk) {
+    int rv2;
+
     /* we want to write binary data transparently */
     GWEN_SyncIo_AddFlags(baseIo, GWEN_SYNCIO_FLAGS_TRANSPARENT);
     rv=GWEN_SyncIo_WriteForced(baseIo, buffer, size);
     if (rv<0) {
       xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
       return rv;
+    }
+    rv2=GWEN_SyncIo_WriteForced(baseIo, (const uint8_t *) "\r\n", 2);
+    if (rv2<0) {
+      xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
+      return rv2;
     }
     xio->writeMode=GWEN_SyncIo_Http_Mode_ChunkSize;
 
@@ -780,8 +798,8 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
      * a timeout when receiving an error from a special server
      */
     rcode=GWEN_DB_GetIntValue(xio->dbStatusIn, "code", 0, -1);
-    if (rcode<0 || rcode>=300) {
-      /* no body */
+    if (rcode<200 || rcode==204 || rcode>=300) {
+      /* no body (1xx informational, 204 No Content, 3xx+, or passive request) */
       GWEN_SyncIo_Http_SetReadIdle(sio);
     }
   }

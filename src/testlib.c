@@ -416,14 +416,73 @@ int test_json(const char *fname, const char *sSearch)
 #include <gwenhywfar/mdigest.h>
 #include <gwenhywfar/text.h>
 #include <gwenhywfar/sar.h>
+#ifdef HAVE_SYS_STAT_H
+# include <sys/stat.h>
+#endif
+#include <gwenhywfar/nogui.h>
 #include <gwenhywfar/gui_be.h>
+#include <gwenhywfar/ssl_cert_descr.h>
 #include <gwenhywfar/cryptkeyrsa.h>
+#include <gwenhywfar/ctfile_be.h>
+#include <gwenhywfar/memcache.h>
+#include <gwenhywfar/multicache.h>
+#include <gwenhywfar/tree.h>
+#include <gwenhywfar/tree2.h>
+#include <gwenhywfar/idmap.h>
+#include <gwenhywfar/idlist64.h>
+#include <gwenhywfar/url.h>
+#include <gwenhywfar/urlfns.h>
+#include <gwenhywfar/httpsession.h>
 #include <gwenhywfar/simpleptrlist.h>
 #include <gwenhywfar/stringlist2.h>
 #include <gwenhywfar/msgengine.h>
 #include <gwenhywfar/syncio_tls.h>
 
 static int g_tlsTimeoutReadCalls=0;
+static int g_waitForSocketsMsecs=-1;
+static uint32_t g_waitForSocketsGuiId=0;
+
+static int GWENHYWFAR_CB _testWaitForSockets(GWEN_UNUSED GWEN_GUI *gui,
+                                             GWEN_UNUSED GWEN_SOCKET_LIST2 *readSockets,
+                                             GWEN_UNUSED GWEN_SOCKET_LIST2 *writeSockets,
+                                             int msecs,
+                                             uint32_t guiid)
+{
+  g_waitForSocketsMsecs=msecs;
+  g_waitForSocketsGuiId=guiid;
+  return 0;
+}
+
+static int GWENHYWFAR_CB _testTree2CompareInt(void *a, void *b)
+{
+  int ia=*(const int *)a;
+  int ib=*(const int *)b;
+
+  if (ia<ib)
+    return -1;
+  if (ia>ib)
+    return 1;
+  return 0;
+}
+
+static int GWENHYWFAR_CB _failWriteConnect(GWEN_SYNCIO *sio)
+{
+  GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
+  return 0;
+}
+
+static int GWENHYWFAR_CB _failWriteDisconnect(GWEN_SYNCIO *sio)
+{
+  GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
+  return 0;
+}
+
+static int GWENHYWFAR_CB _failWriteWrite(GWEN_UNUSED GWEN_SYNCIO *sio,
+                                         GWEN_UNUSED const uint8_t *buffer,
+                                         GWEN_UNUSED uint32_t size)
+{
+  return GWEN_ERROR_IO;
+}
 
 static int GWENHYWFAR_CB _timeoutIoConnect(GWEN_SYNCIO *sio)
 {
@@ -555,7 +614,18 @@ static int check_core_sio_crypto_gui_security(void)
       fclose(f);
       GWEN_Buffer_free(sarBuf);
       GWEN_Buffer_free(hdrBuf);
-      ASSERT(GWEN_Sar_CheckArchive(badSar2)<0);
+#ifdef HAVE_SYS_STAT_H
+      chmod(badSar2, 0444);
+#endif
+      {
+        int sarRv;
+
+        sarRv=GWEN_Sar_CheckArchive(badSar2);
+        ASSERT(sarRv<0 && sarRv!=GWEN_ERROR_PERMISSIONS);
+      }
+#ifdef HAVE_SYS_STAT_H
+      chmod(badSar2, 0600);
+#endif
       remove(badSar2);
     }
   }
@@ -890,6 +960,446 @@ static int check_core_sio_crypto_gui_security(void)
     ASSERT(GWEN_DB_ReadFromString(dbOk, okDb, (int)strlen(okDb), GWEN_DB_FLAGS_DEFAULT)==0);
     ASSERT(strcmp(GWEN_DB_GetCharValue(dbOk, "g/x", 0, ""), "ok")==0);
     GWEN_DB_Group_free(dbOk);
+  }
+
+  /* 16. MsgEngine: unbounded empty group zero-progress guard & non-NUL ValueBin _writeStringValue */
+  {
+    const char *emptyGrpDefs=
+      "<SEGs>"
+      "  <SEGdef id=\"EmptyGrp\" terminator=\"'\">"
+      "    <GROUP maxnum=\"0\" minnum=\"0\" />"
+      "  </SEGdef>"
+      "</SEGs>";
+    GWEN_XMLNODE *defs;
+    GWEN_XMLNODE *segNode;
+    GWEN_MSGENGINE *me;
+    GWEN_BUFFER *mbuf;
+    GWEN_DB_NODE *gr;
+    const char *strValDefs=
+      "<SEGs>"
+      "  <SEGdef id=\"StrSeg\" delimiter=\"+\" terminator=\"'\">"
+      "    <ELEM name=\"v\" type=\"ascii\" />"
+      "  </SEGdef>"
+      "</SEGs>";
+    char *exactBin;
+    GWEN_BUFFER *outBuf;
+    GWEN_MSGENGINE_TRUSTEDDATA *td;
+
+    defs=GWEN_XMLNode_fromString(emptyGrpDefs, (int)strlen(emptyGrpDefs), GWEN_XML_FLAGS_DEFAULT);
+    ASSERT(defs!=NULL);
+    me=GWEN_MsgEngine_new();
+    GWEN_MsgEngine_SetDefinitions(me, defs, 1);
+    segNode=GWEN_MsgEngine_FindNodeByProperty(me, "SEG", "id", 0, "EmptyGrp");
+    ASSERT(segNode!=NULL);
+    mbuf=GWEN_Buffer_new(0, 16, 0, 1);
+    GWEN_Buffer_AppendString(mbuf, "x'");
+    GWEN_Buffer_Rewind(mbuf);
+    gr=GWEN_DB_Group_new("gr");
+    ASSERT(GWEN_MsgEngine_ParseMessage(me, segNode, mbuf, gr, 0)<0);
+    GWEN_DB_Group_free(gr);
+    GWEN_Buffer_free(mbuf);
+    GWEN_MsgEngine_free(me);
+
+    /* Non-NUL-terminated ValueBin serialized via ASCII element must not OOB-read */
+    defs=GWEN_XMLNode_fromString(strValDefs, (int)strlen(strValDefs), GWEN_XML_FLAGS_DEFAULT);
+    ASSERT(defs!=NULL);
+    me=GWEN_MsgEngine_new();
+    GWEN_MsgEngine_SetDefinitions(me, defs, 1);
+    segNode=GWEN_MsgEngine_FindNodeByProperty(me, "SEG", "id", 0, "StrSeg");
+    ASSERT(segNode!=NULL);
+    gr=GWEN_DB_Group_new("gr");
+    exactBin=(char *)malloc(4);
+    ASSERT(exactBin!=NULL);
+    memcpy(exactBin, "ABCD", 4);
+    ASSERT(GWEN_DB_SetBinValue(gr, GWEN_DB_FLAGS_DEFAULT, "v", exactBin, 4)==0);
+    free(exactBin);
+    outBuf=GWEN_Buffer_new(0, 32, 0, 1);
+    ASSERT(GWEN_MsgEngine_CreateMessageFromNode(me, segNode, outBuf, gr)==0);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(outBuf), "ABCD'")==0);
+    GWEN_Buffer_free(outBuf);
+    GWEN_DB_Group_free(gr);
+    GWEN_MsgEngine_free(me);
+
+    td=GWEN_MsgEngine_TrustedData_new("secret", 6, "pin", GWEN_MsgEngineTrustLevelHigh);
+    ASSERT(td!=NULL);
+    GWEN_MsgEngine_TrustedData_free(td);
+  }
+
+  /* 17. GWEN_DB: root-node protection on empty/slash paths & SAFE flag preservation in dup */
+  {
+    GWEN_DB_NODE *db;
+    GWEN_DB_NODE *dupDb;
+    GWEN_DB_NODE *varNode;
+
+    db=GWEN_DB_Group_new("root");
+    ASSERT(db!=NULL);
+    ASSERT(GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_DEFAULT, "k", "v")==0);
+    ASSERT(GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_DEFAULT, "", "bad")!=0);
+    ASSERT(GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_DEFAULT, "/", "bad")!=0);
+    ASSERT(GWEN_DB_DeleteVar(db, "")!=0);
+    ASSERT(GWEN_DB_DeleteVar(db, "/")!=0);
+    ASSERT(GWEN_DB_DeleteGroup(db, "")!=0);
+    ASSERT(GWEN_DB_DeleteGroup(db, "/")!=0);
+    ASSERT(GWEN_DB_GetGroup(db, GWEN_PATH_FLAGS_NAMEMUSTEXIST, "")==db);
+    ASSERT(strcmp(GWEN_DB_GetCharValue(db, "k", 0, ""), "v")==0);
+
+    GWEN_DB_ModifyBranchFlagsDown(db, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+    dupDb=GWEN_DB_Group_dup(db);
+    ASSERT(dupDb!=NULL);
+    ASSERT((GWEN_DB_GetNodeFlags(dupDb) & GWEN_DB_NODE_FLAGS_SAFE)!=0);
+    varNode=GWEN_DB_GetFirstVar(dupDb);
+    ASSERT(varNode!=NULL);
+    ASSERT((GWEN_DB_GetNodeFlags(varNode) & GWEN_DB_NODE_FLAGS_SAFE)!=0);
+    GWEN_DB_Group_free(dupDb);
+    GWEN_DB_Group_free(db);
+  }
+
+  /* 18. GWEN_NoGui fail-closed TLS & NOT_IMPLEMENTED stubs; GWEN_Gui_WaitForSockets arg order */
+  {
+    GWEN_GUI *oldGui;
+    GWEN_GUI *noGui;
+    GWEN_SSLCERTDESCR *cert;
+    char pwBuf[32];
+    GWEN_DB_NODE *pDb=NULL;
+    GWEN_SYNCIO *pSio=NULL;
+
+    oldGui=GWEN_Gui_GetGui();
+    noGui=GWEN_NoGui_new();
+    ASSERT(noGui!=NULL);
+    GWEN_Gui_SetGui(noGui);
+
+    cert=GWEN_SslCertDescr_new();
+    ASSERT(cert!=NULL);
+    GWEN_SslCertDescr_SetIsError(cert, 1);
+    ASSERT(GWEN_Gui_CheckCert(cert, NULL, 0)==GWEN_ERROR_SSL_SECURITY);
+    ASSERT(GWEN_Gui_CheckCert(NULL, NULL, 0)==GWEN_ERROR_SSL_SECURITY);
+    GWEN_SslCertDescr_SetIsError(cert, 0);
+    ASSERT(GWEN_Gui_CheckCert(cert, NULL, 0)==0);
+    GWEN_SslCertDescr_free(cert);
+
+    memset(pwBuf, 0, sizeof(pwBuf));
+    ASSERT(GWEN_Gui_InputBox(0, "t", "x", pwBuf, 1, (int)sizeof(pwBuf), 0)==GWEN_ERROR_NOT_IMPLEMENTED);
+    ASSERT(GWEN_Gui_GetPassword(0, "tok", "t", "x", pwBuf, 1, (int)sizeof(pwBuf),
+                                GWEN_Gui_PasswordMethod_Text, NULL, 0)==GWEN_ERROR_NOT_IMPLEMENTED);
+    ASSERT(GWEN_Gui_ReadDialogPrefs("g", "a", &pDb)==GWEN_ERROR_NOT_IMPLEMENTED);
+    ASSERT(GWEN_Gui_GetSyncIo("https://example.invalid", "https", 443, &pSio)==GWEN_ERROR_NOT_IMPLEMENTED);
+
+    GWEN_Gui_SetWaitForSocketsFn(noGui, _testWaitForSockets);
+    g_waitForSocketsMsecs=-1;
+    g_waitForSocketsGuiId=0;
+    ASSERT(GWEN_Gui_WaitForSockets(NULL, NULL, 777U, 1234)==0);
+    ASSERT(g_waitForSocketsMsecs==1234);
+    ASSERT(g_waitForSocketsGuiId==777U);
+
+    GWEN_Gui_SetGui(oldGui);
+    GWEN_Gui_free(noGui);
+  }
+
+  /* 19. Buffered reconnect reset, HTTP chunked RFC 9112 writer/reader round-trip, & 100 Continue */
+  {
+    GWEN_BUFFER *backing;
+    GWEN_SYNCIO *memIo;
+    GWEN_SYNCIO *bufIo;
+    GWEN_SYNCIO *httpIo;
+    GWEN_DB_NODE *dbCmd;
+    GWEN_DB_NODE *dbHdr;
+    uint8_t lineBuf[32];
+    int rv;
+    const char *expectedWire;
+    const char *resp100;
+    GWEN_HTTP_SESSION *sess;
+    GWEN_BUFFER *bodyBuf;
+    GWEN_BUFFER *many100;
+    int i;
+
+    /* Buffered disconnect resets stale readBuffer bytes */
+    backing=GWEN_Buffer_new(0, 32, 0, 1);
+    GWEN_Buffer_AppendString(backing, "line1\nstale\n");
+    GWEN_Buffer_Rewind(backing);
+    memIo=GWEN_SyncIo_Memory_new(backing, 0);
+    bufIo=GWEN_SyncIo_Buffered_new(memIo);
+    ASSERT(GWEN_SyncIo_Connect(bufIo)==0);
+    rv=GWEN_SyncIo_Read(bufIo, lineBuf, sizeof(lineBuf));
+    ASSERT(rv==6 && strcmp((const char *)lineBuf, "line1\n")==0);
+    GWEN_SyncIo_Disconnect(bufIo);
+    GWEN_Buffer_Reset(backing);
+    GWEN_Buffer_AppendString(backing, "fresh\n");
+    GWEN_Buffer_Rewind(backing);
+    ASSERT(GWEN_SyncIo_Connect(bufIo)==0);
+    rv=GWEN_SyncIo_Read(bufIo, lineBuf, sizeof(lineBuf));
+    ASSERT(rv==6 && strcmp((const char *)lineBuf, "fresh\n")==0);
+    GWEN_SyncIo_free(bufIo);
+    GWEN_Buffer_free(backing);
+
+    /* Chunked HTTP writer emits valid RFC 9112 framing & round-trips through reader */
+    backing=GWEN_Buffer_new(0, 128, 0, 1);
+    memIo=GWEN_SyncIo_Memory_new(backing, 0);
+    bufIo=GWEN_SyncIo_Buffered_new(memIo);
+    httpIo=GWEN_SyncIo_Http_new(bufIo);
+    GWEN_SyncIo_AddFlags(httpIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    dbCmd=GWEN_SyncIo_Http_GetDbStatusOut(httpIo);
+    GWEN_DB_SetCharValue(dbCmd, GWEN_DB_FLAGS_OVERWRITE_VARS, "protocol", "HTTP/1.1");
+    GWEN_DB_SetIntValue(dbCmd, GWEN_DB_FLAGS_OVERWRITE_VARS, "code", 200);
+    GWEN_DB_SetCharValue(dbCmd, GWEN_DB_FLAGS_OVERWRITE_VARS, "text", "OK");
+    dbHdr=GWEN_SyncIo_Http_GetDbHeaderOut(httpIo);
+    GWEN_DB_SetCharValue(dbHdr, GWEN_DB_FLAGS_OVERWRITE_VARS, "Transfer-Encoding", "chunked");
+    ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+    ASSERT(GWEN_SyncIo_Write(httpIo, (const uint8_t *)"hello", 5)==5);
+    ASSERT(GWEN_SyncIo_Write(httpIo, (const uint8_t *)" world", 6)==6);
+    ASSERT(GWEN_SyncIo_Write(httpIo, (const uint8_t *)"", 0)==0);
+    GWEN_SyncIo_free(httpIo);
+
+    expectedWire="HTTP/1.1 200 OK\r\nTransfer-Encoding:chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+    ASSERT(strcmp(GWEN_Buffer_GetStart(backing), expectedWire)==0);
+
+    GWEN_Buffer_Rewind(backing);
+    memIo=GWEN_SyncIo_Memory_new(backing, 0);
+    bufIo=GWEN_SyncIo_Buffered_new(memIo);
+    httpIo=GWEN_SyncIo_Http_new(bufIo);
+    ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+    bodyBuf=GWEN_Buffer_new(0, 32, 0, 1);
+    ASSERT(GWEN_SyncIo_Http_RecvBody(httpIo, bodyBuf)==200);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(bodyBuf), "hello world")==0);
+    GWEN_Buffer_free(bodyBuf);
+    GWEN_SyncIo_free(httpIo);
+    GWEN_Buffer_free(backing);
+
+    /* HttpSession RecvPacket handles 100 Continue -> 200 OK and caps infinite 100 loop */
+    resp100="HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+    memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)resp100, (int)strlen(resp100));
+    bufIo=GWEN_SyncIo_Buffered_new(memIo);
+    httpIo=GWEN_SyncIo_Http_new(bufIo);
+    sess=GWEN_HttpSession_fromSyncIoPassive(httpIo);
+    GWEN_SyncIo_SubFlags(httpIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    GWEN_SyncIo_SubFlags(bufIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    GWEN_SyncIo_SubFlags(memIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+    bodyBuf=GWEN_Buffer_new(0, 32, 0, 1);
+    ASSERT(GWEN_HttpSession_RecvPacket(sess, bodyBuf)==200);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(bodyBuf), "OK")==0);
+    GWEN_Buffer_free(bodyBuf);
+    GWEN_HttpSession_free(sess);
+
+    many100=GWEN_Buffer_new(0, 512, 0, 1);
+    for (i=0; i<15; i++)
+      GWEN_Buffer_AppendString(many100, "HTTP/1.1 100 Continue\r\n\r\n");
+    memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)GWEN_Buffer_GetStart(many100),
+                                        (int)GWEN_Buffer_GetUsedBytes(many100));
+    GWEN_Buffer_free(many100);
+    bufIo=GWEN_SyncIo_Buffered_new(memIo);
+    httpIo=GWEN_SyncIo_Http_new(bufIo);
+    sess=GWEN_HttpSession_fromSyncIoPassive(httpIo);
+    GWEN_SyncIo_SubFlags(httpIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    GWEN_SyncIo_SubFlags(bufIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    GWEN_SyncIo_SubFlags(memIo, GWEN_SYNCIO_FLAGS_PASSIVE);
+    ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+    bodyBuf=GWEN_Buffer_new(0, 32, 0, 1);
+    ASSERT(GWEN_HttpSession_RecvPacket(sess, bodyBuf)==GWEN_ERROR_BAD_DATA);
+    GWEN_Buffer_free(bodyBuf);
+    GWEN_HttpSession_free(sess);
+  }
+
+  /* 20. Core data structures: MemCache, Tree, Tree2, IdMap, List, MultiCache, IdList64 */
+  {
+    GWEN_MEMCACHE *mc;
+    GWEN_MEMCACHE_ENTRY *me;
+    void *payload;
+    GWEN_TREE *tr;
+    GWEN_TREE_ELEMENT *te1, *te2, *te3, *te4;
+    int v1=1, v2=2, v3=3, v4=4;
+    GWEN_TREE2_ELEMENT *t2root, *t2a, *t2b, *t2c;
+    int s1=30, s2=10, s3=20;
+    GWEN_IDMAP *imap;
+    uint32_t foundId=0;
+    GWEN_LIST *l1, *l2;
+    GWEN_MULTICACHE *mcache;
+    GWEN_MULTICACHE_TYPE *mctype;
+    GWEN_IDLIST64 *idl;
+
+    /* MemCache: EndUse after PurgeEntry (no UAF), free purges entries, oversize rejection */
+    mc=GWEN_MemCache_new(64, 4);
+    ASSERT(mc!=NULL);
+    payload=malloc(16);
+    ASSERT(payload!=NULL);
+    me=GWEN_MemCache_CreateEntry(mc, 1, payload, 16);
+    ASSERT(me!=NULL);
+    GWEN_MemCache_PurgeEntry(mc, 1);
+    GWEN_MemCacheEntry_EndUse(me);
+    payload=malloc(16);
+    ASSERT(payload!=NULL);
+    me=GWEN_MemCache_CreateEntry(mc, 2, payload, 16);
+    ASSERT(me!=NULL);
+    GWEN_MemCacheEntry_EndUse(me);
+    ASSERT(GWEN_MemCache_CreateEntry(mc, 3, &v1, 128)==NULL);
+    GWEN_MemCache_free(mc);
+
+    /* Tree: Insert / InsertChild / Replace bidirectional links */
+    tr=GWEN_Tree_new();
+    te1=GWEN_TreeElement_new(&v1);
+    te2=GWEN_TreeElement_new(&v2);
+    te3=GWEN_TreeElement_new(&v3);
+    te4=GWEN_TreeElement_new(&v4);
+    GWEN_Tree_Insert(tr, te1);
+    GWEN_Tree_Insert(tr, te2);
+    ASSERT(GWEN_TreeElement_GetPrevious(te1)==&v2);
+    ASSERT(GWEN_TreeElement_GetNext(te2)==&v1);
+    GWEN_Tree_InsertChild(te2, te3);
+    GWEN_Tree_Replace(te3, te4);
+    ASSERT(GWEN_TreeElement_GetFirstChild(te2)==&v4);
+    ASSERT(GWEN_TreeElement_GetLastChild(te2)==&v4);
+    ASSERT(GWEN_TreeElement_GetParent(te4)==&v2);
+    GWEN_Tree_Del(te4);
+    GWEN_Tree_Del(te2);
+    GWEN_Tree_Del(te1);
+    GWEN_TreeElement_free(te4);
+    GWEN_TreeElement_free(te3);
+    GWEN_TreeElement_free(te2);
+    GWEN_TreeElement_free(te1);
+    GWEN_Tree_free(tr);
+
+    /* Tree2: InsertChild prev link, GetChildrenCount, SortChildren */
+    t2root=GWEN_Tree2Element_new(&v1);
+    t2a=GWEN_Tree2Element_new(&s1);
+    t2b=GWEN_Tree2Element_new(&s2);
+    t2c=GWEN_Tree2Element_new(&s3);
+    GWEN_Tree2_InsertChild(t2root, t2a);
+    GWEN_Tree2_InsertChild(t2root, t2b);
+    GWEN_Tree2_InsertChild(t2root, t2c);
+    ASSERT(GWEN_Tree2Element_GetPrevious(t2b)==&s3);
+    ASSERT(GWEN_Tree2Element_GetChildrenCount(t2root)==3);
+    GWEN_Tree2Element_SortChildren(t2root, _testTree2CompareInt);
+    ASSERT(GWEN_Tree2Element_GetFirstChild(t2root)==&s2);
+    ASSERT(GWEN_Tree2Element_GetLastChild(t2root)==&s1);
+    GWEN_Tree2_Unlink(t2a);
+    GWEN_Tree2_Unlink(t2b);
+    GWEN_Tree2_Unlink(t2c);
+    GWEN_Tree2Element_free(t2a);
+    GWEN_Tree2Element_free(t2b);
+    GWEN_Tree2Element_free(t2c);
+    GWEN_Tree2Element_free(t2root);
+
+    /* IdMap: multi-nibble GetFirst/GetNext, overwrite count, absent Remove, Clear count */
+    imap=GWEN_IdMap_new(GWEN_IdMapAlgo_Hex4);
+    ASSERT(imap!=NULL);
+    ASSERT(GWEN_IdMap_Insert(imap, 0x12345678U, &v1)==GWEN_IdMapResult_Ok);
+    ASSERT(GWEN_IdMap_Insert(imap, 0x12345679U, &v2)==GWEN_IdMapResult_Ok);
+    ASSERT(GWEN_IdMap_Insert(imap, 0x12345678U, &v3)==GWEN_IdMapResult_Ok);
+    ASSERT(GWEN_IdMap_GetSize(imap)==2);
+    ASSERT(GWEN_IdMap_Remove(imap, 0x12345670U)==GWEN_IdMapResult_NotFound);
+    ASSERT(GWEN_IdMap_GetSize(imap)==2);
+    ASSERT(GWEN_IdMap_GetFirst(imap, &foundId)==GWEN_IdMapResult_Ok);
+    ASSERT(foundId==0x12345678U);
+    ASSERT(GWEN_IdMap_GetNext(imap, &foundId)==GWEN_IdMapResult_Ok);
+    ASSERT(foundId==0x12345679U);
+    GWEN_IdMap_Clear(imap);
+    ASSERT(GWEN_IdMap_GetSize(imap)==0);
+    GWEN_IdMap_free(imap);
+
+    /* List: Clear on shared dup clears only the target list */
+    l1=GWEN_List_new();
+    GWEN_List_PushBack(l1, &v1);
+    l2=GWEN_List_dup(l1);
+    GWEN_List_Clear(l2);
+    ASSERT(GWEN_List_GetSize(l2)==0);
+    ASSERT(GWEN_List_GetSize(l1)==1);
+    GWEN_List_free(l2);
+    GWEN_List_free(l1);
+
+    /* MultiCache: oversize entry is not inserted into entryMap */
+    mcache=GWEN_MultiCache_new(32);
+    mctype=GWEN_MultiCache_Type_new(mcache);
+    GWEN_MultiCache_Type_SetData(mctype, 1, &v1, 64);
+    ASSERT(GWEN_MultiCache_Type_GetData(mctype, 1)==NULL);
+    GWEN_MultiCache_Type_PurgeData(mctype, 1);
+    GWEN_MultiCache_Type_free(mctype);
+    GWEN_MultiCache_free(mcache);
+
+    /* IdList64: HasId/DelId(0) rejection and slot reuse after DelId */
+    idl=GWEN_IdList64_newWithSteps(2);
+    ASSERT(GWEN_IdList64_AddId(idl, 11)>=0);
+    ASSERT(GWEN_IdList64_AddId(idl, 22)>=0);
+    ASSERT(GWEN_IdList64_HasId(idl, 0)==0);
+    ASSERT(GWEN_IdList64_DelId(idl, 0)==0);
+    ASSERT(GWEN_IdList64_DelId(idl, 11)==1);
+    ASSERT(GWEN_IdList64_GetEntryCount(idl)==1);
+    ASSERT(GWEN_IdList64_AddId(idl, 33)>=0);
+    ASSERT(GWEN_IdList64_GetEntryCount(idl)==2);
+    ASSERT(GWEN_IdList64_HasId(idl, 33)==1);
+    GWEN_IdList64_free(idl);
+  }
+
+  /* 21. PKCS#1 PSS nbits%8==1 round-trip & Crypt_TokenFile fd=-1 lifecycle */
+  {
+    GWEN_MDIGEST *md;
+    uint8_t hash[32];
+    uint8_t em[256];
+    int emLen;
+    GWEN_CRYPT_TOKEN *ct;
+
+    memset(hash, 0x42, sizeof(hash));
+    md=GWEN_MDigest_Sha256_new();
+    ASSERT(md!=NULL);
+    emLen=GWEN_Padd_AddPkcs1Pss(em, sizeof(em), 1025, hash, sizeof(hash), sizeof(hash), md);
+    ASSERT(emLen==129);
+    ASSERT(em[0]==0x00);
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(em, (uint32_t)emLen, 1025, hash, sizeof(hash), sizeof(hash), md)==0);
+    emLen=GWEN_Padd_AddPkcs1Pss(em, sizeof(em), 1024, hash, sizeof(hash), sizeof(hash), md);
+    ASSERT(emLen==128);
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(em, (uint32_t)emLen, 1024, hash, sizeof(hash), sizeof(hash), md)==0);
+    GWEN_MDigest_free(md);
+
+    ct=GWEN_Crypt_TokenFile_new("ohbci", "/nonexistent/token.key");
+    ASSERT(ct!=NULL);
+    GWEN_Crypt_Token_free(ct);
+  }
+
+  /* 22. Url_toDb vars copy, bounded KeepTextBetweenStrings, Directory_Close(unopened), DB write errors */
+  {
+    GWEN_URL *u;
+    GWEN_DB_NODE *db;
+    char *raw;
+    GWEN_BUFFER *sbuf;
+    GWEN_DIRECTORY *dir;
+    GWEN_SYNCIO *failIo;
+
+    u=GWEN_Url_fromString("https://example.invalid/path?k=val");
+    ASSERT(u!=NULL);
+    db=GWEN_DB_Group_new("url");
+    ASSERT(GWEN_Url_toDb(u, db)==0);
+    ASSERT(strcmp(GWEN_DB_GetCharValue(db, "vars/k", 0, ""), "val")==0);
+    GWEN_DB_Group_free(db);
+    GWEN_Url_free(u);
+    ASSERT(GWEN_Url_fromCommandString(NULL)==NULL);
+
+    /* Non-NUL-terminated buffer must not OOB-read in KeepTextBetweenStrings */
+    raw=(char *)malloc(14);
+    ASSERT(raw!=NULL);
+    memcpy(raw, "xx<A>hello</A>", 14);
+    sbuf=GWEN_Buffer_new(raw, 14, 14, 0);
+    ASSERT(sbuf!=NULL);
+    ASSERT(GWEN_Buffer_KeepTextBetweenStrings(sbuf, "<a", "</a", 0)==0);
+    ASSERT(GWEN_Buffer_GetUsedBytes(sbuf)==11);
+    ASSERT(memcmp(GWEN_Buffer_GetStart(sbuf), "<A>hello</A", 11)==0);
+    GWEN_Buffer_free(sbuf);
+    free(raw);
+
+    dir=GWEN_Directory_new();
+    ASSERT(dir!=NULL);
+    ASSERT(GWEN_Directory_Close(dir)==0);
+    GWEN_Directory_free(dir);
+
+    /* DB write failure must return negative error code (not positive 1) */
+    failIo=GWEN_SyncIo_new("mock-fail-write", NULL);
+    ASSERT(failIo!=NULL);
+    GWEN_SyncIo_SetConnectFn(failIo, _failWriteConnect);
+    GWEN_SyncIo_SetDisconnectFn(failIo, _failWriteDisconnect);
+    GWEN_SyncIo_SetWriteFn(failIo, _failWriteWrite);
+    ASSERT(GWEN_SyncIo_Connect(failIo)==0);
+    db=GWEN_DB_Group_new("root");
+    GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_DEFAULT, "a", "hello");
+    ASSERT(GWEN_DB_WriteToIo(db, failIo, GWEN_DB_FLAGS_DEFAULT)<0);
+    GWEN_DB_Group_free(db);
+    GWEN_SyncIo_free(failIo);
   }
 
   return 0;
