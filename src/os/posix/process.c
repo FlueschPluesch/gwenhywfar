@@ -190,9 +190,21 @@ void GWEN_Process_free(GWEN_PROCESS *pr)
       free(pr->filenameStdErr);
 
       free(pr->folder);
-      GWEN_SyncIo_free(pr->stdIn);
-      GWEN_SyncIo_free(pr->stdOut);
-      GWEN_SyncIo_free(pr->stdErr);
+      if (pr->stdIn) {
+        if (GWEN_SyncIo_File_GetFd(pr->stdIn)!=-1)
+          GWEN_SyncIo_Disconnect(pr->stdIn);
+        GWEN_SyncIo_free(pr->stdIn);
+      }
+      if (pr->stdOut) {
+        if (GWEN_SyncIo_File_GetFd(pr->stdOut)!=-1)
+          GWEN_SyncIo_Disconnect(pr->stdOut);
+        GWEN_SyncIo_free(pr->stdOut);
+      }
+      if (pr->stdErr) {
+        if (GWEN_SyncIo_File_GetFd(pr->stdErr)!=-1)
+          GWEN_SyncIo_Disconnect(pr->stdErr);
+        GWEN_SyncIo_free(pr->stdErr);
+      }
       GWEN_FREE_OBJECT(pr);
     }
   }
@@ -481,12 +493,19 @@ void _setupFileRedirectionsInChild(GWEN_PROCESS *pr)
 
 GWEN_PROCESS_STATE GWEN_Process_GetState(GWEN_PROCESS *pr, int w)
 {
-  int rv;
+  pid_t rv;
   int status;
 
   assert(pr);
+  if (pr->pid<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid process id (%d)", (int)pr->pid);
+    return pr->state;
+  }
   /* try to get the status */
-  rv=waitpid(pr->pid, &status, w?0:WNOHANG);
+  do {
+    rv=waitpid(pr->pid, &status, w?0:WNOHANG);
+  }
+  while (rv==-1 && errno==EINTR);
   if (rv==-1) {
     DBG_ERROR(GWEN_LOGDOMAIN, "waitdpid(%d): %s", (int)pr->pid, strerror(errno));
     return GWEN_ProcessStateUnknown;

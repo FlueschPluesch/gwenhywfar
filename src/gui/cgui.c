@@ -165,6 +165,18 @@ int GWEN_Gui_CGui__readCharFromStdin(int waitFor)
   return chr;
 }
 
+static void _cguiWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
+
 #ifdef OS_WIN32
 int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
                          uint32_t flags,
@@ -232,6 +244,8 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
     DBG_ERROR(GWEN_LOGDOMAIN, "Error on resetting console mode for stdin: %d", GetLastError());
     rv=GWEN_ERROR_GENERIC;
   }
+  if (rv!=0 && buffer && maxLen>0)
+    _cguiWipeMem(buffer, (size_t)maxLen);
   return rv;
 }
 #else
@@ -441,6 +455,8 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
 #ifdef HAVE_ICONV
   iconv_close(ic);
 #endif
+  if (rv!=0 && buffer && maxLen>0)
+    _cguiWipeMem(buffer, (size_t)maxLen);
   return rv;
 }
 #endif

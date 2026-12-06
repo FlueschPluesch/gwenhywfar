@@ -505,6 +505,16 @@ int GWEN_Padd_MGF1(uint8_t *pDestBuffer,
 
 
 
+static void _paddWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
 int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
                           GWEN_UNUSED uint32_t lDestBuffer,
                           uint32_t nbits,
@@ -514,6 +524,7 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
                           GWEN_MDIGEST *md)
 {
   uint32_t emLen;
+  uint32_t totalEmLen;
   uint8_t *pSalt=NULL;
   uint8_t *pDB;
   uint8_t *pDbMask;
@@ -527,6 +538,7 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   emLen=nbits/8;
   if (nbits%8)
     emLen++;
+  totalEmLen=emLen;
 
   /* adjust emLen because the maximum number of bits in emLen is length of modulus-1 */
   numberOfBitsInByte0=((nbits-1) & 0x07);
@@ -536,14 +548,19 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   }
 
   /* generate salt */
-  pSalt=(uint8_t *) malloc(lSalt);
-  assert(pSalt);
-  GWEN_Crypt_Random(2, pSalt, lSalt);
+  if (lSalt>0) {
+    pSalt=(uint8_t *) malloc(lSalt);
+    if (pSalt==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
+    GWEN_Crypt_Random(2, pSalt, lSalt);
+  }
 
   /* M'=00 00 00 00 00 00 00 00 | HASH(M) | SALT */
   rv=GWEN_MDigest_Begin(md);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
     free(pSalt);
     return rv;
   }
@@ -551,6 +568,8 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   rv=GWEN_MDigest_Update(md, nullarray, 8);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
     free(pSalt);
     return rv;
   }
@@ -558,20 +577,27 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   rv=GWEN_MDigest_Update(md, pHash, lHash);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
     free(pSalt);
     return rv;
   }
 
-  rv=GWEN_MDigest_Update(md, pSalt, lSalt);
-  if (rv<0) {
-    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    free(pSalt);
-    return rv;
+  if (lSalt>0) {
+    rv=GWEN_MDigest_Update(md, pSalt, lSalt);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      _paddWipeMem(pSalt, lSalt);
+      free(pSalt);
+      return rv;
+    }
   }
 
   rv=GWEN_MDigest_End(md);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
     free(pSalt);
     return rv;
   }
@@ -583,24 +609,46 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   /* generate DB (PS | '01' | SALT) */
   x=emLen-GWEN_MDigest_GetDigestSize(md)-lSalt-2;
   pDB=(uint8_t *)malloc(emLen);
-  assert(pDB);
+  if (pDB==NULL) {
+    _paddWipeMem(hashMBar, sizeof(hashMBar));
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
+    free(pSalt);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
   p=pDB;
   memset(p, 0, x);
   p+=x;
   *(p++)=0x01;
-  memmove(p, pSalt, lSalt);
-  p+=lSalt;
+  if (lSalt>0) {
+    memmove(p, pSalt, lSalt);
+    p+=lSalt;
+  }
 
   /* create DBMask */
   x=emLen-GWEN_MDigest_GetDigestSize(md)-1;
   pDbMask=(uint8_t *)malloc(x);
+  if (pDbMask==NULL) {
+    _paddWipeMem(hashMBar, sizeof(hashMBar));
+    _paddWipeMem(pDB, emLen);
+    free(pDB);
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
+    free(pSalt);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
   rv=GWEN_Padd_MGF1(pDbMask, x,
                     hashMBar, GWEN_MDigest_GetDigestSize(md),
                     md);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _paddWipeMem(hashMBar, sizeof(hashMBar));
+    _paddWipeMem(pDbMask, x);
     free(pDbMask);
+    _paddWipeMem(pDB, emLen);
     free(pDB);
+    if (pSalt)
+      _paddWipeMem(pSalt, lSalt);
     free(pSalt);
     return rv;
   }
@@ -620,11 +668,16 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   if (numberOfBitsInByte0)
     pDestBuffer[0] &= 0xff >> (8-numberOfBitsInByte0);
 
+  _paddWipeMem(hashMBar, sizeof(hashMBar));
+  _paddWipeMem(pDbMask, x);
   free(pDbMask);
+  _paddWipeMem(pDB, emLen);
   free(pDB);
+  if (pSalt)
+    _paddWipeMem(pSalt, lSalt);
   free(pSalt);
 
-  return emLen;
+  return (int)totalEmLen;
 }
 
 

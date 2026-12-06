@@ -534,13 +534,13 @@ uint32_t GWEN_Widget_Flags_fromString(const char *s)
       char *wstart;
 
       /* skip blanks */
-      while (*p && isspace(*p))
+      while (*p && isspace((unsigned char)*p))
         p++;
       /* save start of word */
       wstart=p;
 
       /* find end of word */
-      while (*p && !(isspace(*p) || *p==','))
+      while (*p && !(isspace((unsigned char)*p) || *p==','))
         p++;
       if (*p)
         /* set blank or comma to 0, advance pointer */

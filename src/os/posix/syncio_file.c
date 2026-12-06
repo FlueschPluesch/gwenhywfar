@@ -199,7 +199,19 @@ int GWENHYWFAR_CB GWEN_SyncIo_File_Connect(GWEN_SYNCIO *sio)
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_FILE, sio);
   assert(xio);
 
+  if (xio->path==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "No path configured for file SyncIo");
+    return GWEN_ERROR_INVALID;
+  }
+
   flags=GWEN_SyncIo_GetFlags(sio);
+  if (xio->fd!=-1) {
+    if (xio->ownsFd && !(flags & GWEN_SYNCIO_FLAGS_DONTCLOSE))
+      close(xio->fd);
+    xio->fd=-1;
+    xio->ownsFd=0;
+    GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
+  }
   accflags=flags & (GWEN_SYNCIO_FILE_FLAGS_READ | GWEN_SYNCIO_FILE_FLAGS_WRITE);
   if (accflags==(GWEN_SYNCIO_FILE_FLAGS_READ | GWEN_SYNCIO_FILE_FLAGS_WRITE))
     acc=O_RDWR;

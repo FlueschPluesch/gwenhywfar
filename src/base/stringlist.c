@@ -617,7 +617,7 @@ GWEN_STRINGLIST *GWEN_StringList_fromString2(const char *str, const char *delimi
     while (*s) {
       char *copyOfWord;
 
-      while (*s && isspace((int)*s))
+      while (*s && isspace((unsigned char)*s))
         s++;
       if (!(*s))
         break;

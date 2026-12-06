@@ -65,16 +65,8 @@ static void _ohbciWipeMem(void *ptr, size_t len)
 
 static void _ohbciWipeBuf(GWEN_BUFFER *buf)
 {
-  if (buf) {
-    char *p=GWEN_Buffer_GetStart(buf);
-    uint32_t sz=GWEN_Buffer_GetMaxUnsegmentedWrite(buf);
-    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
-
-    if (used>sz)
-      sz=used;
-    if (p && sz>0)
-      _ohbciWipeMem(p, sz);
-  }
+  if (buf)
+    GWEN_Buffer_OverwriteContent(buf, 0);
 }
 
 
@@ -635,9 +627,12 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_Read(GWEN_CRYPT_TOKEN *ct, int fd, uint3
   /* read file into rbuf */
   while (1) {
     char buffer[256];
-    int rv;
+    ssize_t rv;
 
-    rv=read(fd, buffer, sizeof(buffer));
+    do {
+      rv=read(fd, buffer, sizeof(buffer));
+    }
+    while (rv==-1 && errno==EINTR);
     if (rv==-1) {
       DBG_ERROR(GWEN_LOGDOMAIN, "read: %s", strerror(errno));
       GWEN_Buffer_free(rbuf);
@@ -645,7 +640,11 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_Read(GWEN_CRYPT_TOKEN *ct, int fd, uint3
     }
     if (rv==0)
       break;
-    GWEN_Buffer_AppendBytes(rbuf, buffer, rv);
+    if (GWEN_Buffer_AppendBytes(rbuf, buffer, (uint32_t)rv)<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Out of memory reading OpenHBCI key file");
+      GWEN_Buffer_free(rbuf);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
   }
 
   if (GWEN_Buffer_GetUsedBytes(rbuf)<3) {
@@ -1131,8 +1130,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 0);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1220,8 +1221,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 0);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1299,8 +1302,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 1);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1386,8 +1391,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 1);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1463,8 +1470,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 0);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1545,8 +1554,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 1);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1626,8 +1637,10 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                         "rsa/isPublic", 0);
     key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
     if (!key) {
-      rv=-1;
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad key format");
+      _ohbciSafeFreeDb(dbKeys);
+      GWEN_Crypt_Token_Context_free(fct);
+      return -1;
     }
     else {
       GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1772,7 +1785,10 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile16(GWEN_CRYPT_TOKEN *ct,
     l=GWEN_Tag16_GetTagLength(tlv);
     if (pp && l) {
       p=(char *)malloc(l+1);
-      assert(p);
+      if (p==NULL) {
+        GWEN_Tag16_free(tlv);
+        return GWEN_ERROR_MEMORY_FULL;
+      }
       memmove(p, pp, l);
       p[l]=0;
     }
@@ -1973,6 +1989,10 @@ int GWEN_Crypt_TokenOHBCI__EncodeKey(const GWEN_CRYPT_KEY *key,
 
   _ohbciSafeFreeDb(dbKey);
   bs=(GWEN_Buffer_GetPos(dbuf)-pos)-2;
+  if (bs>0xffffU) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Encoded OpenHBCI key exceeds 16-bit TLV limit (%u)", (unsigned int)bs);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
   pp=GWEN_Buffer_GetStart(dbuf)+pos;
   pp[0]=bs & 0xff;
   pp[1]=(bs>>8) & 0xff;
@@ -2303,6 +2323,11 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_Write(GWEN_CRYPT_TOKEN *ct, int fd, GWEN
   /* insert crypto tag and make it own the content of fbuf */
   GWEN_Buffer_Rewind(fbuf);
   bs=GWEN_Buffer_GetUsedBytes(fbuf);
+  if (bs>0xffffU) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Encrypted OpenHBCI payload exceeds 16-bit TLV limit (%u)", (unsigned int)bs);
+    GWEN_Buffer_free(fbuf);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
   GWEN_Buffer_InsertBytes(fbuf, "000", 3);
   p=GWEN_Buffer_GetStart(fbuf);
   p[0]=(unsigned char)(lct->cryptoTag);
@@ -2334,6 +2359,12 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_Write(GWEN_CRYPT_TOKEN *ct, int fd, GWEN
                             GWEN_Buffer_GetUsedBytes(fbuf));
     p=GWEN_Buffer_GetStart(dbuf);
     bs=GWEN_Buffer_GetUsedBytes(dbuf)-3; /* subtract medium tag bytes */
+    if (bs>0xffffU) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "OpenHBCI medium envelope exceeds 16-bit TLV limit (%u)", (unsigned int)bs);
+      GWEN_Buffer_free(dbuf);
+      GWEN_Buffer_free(fbuf);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
     p[0]=(unsigned char)(lct->mediumTag);
     p[1]=(unsigned char)(bs & 0xff);
     p[2]=(unsigned char)((bs>>8) & 0xff);

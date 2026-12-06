@@ -326,7 +326,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                 if (GWEN_Text_EscapeToBufferTolerant(pvalue, vbuf)) {
                   DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                   GWEN_Buffer_free(vbuf);
-                  return 1;
+                  return GWEN_ERROR_GENERIC;
                 }
                 pvalue=GWEN_Buffer_GetStart(vbuf);
               }
@@ -387,7 +387,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                       DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                       GWEN_Memory_dealloc(binbuffer);
                       GWEN_Buffer_free(vbuf);
-                      return 1;
+                      return err;
                     }
                   } /* for */
                 } /* if indend */
@@ -397,7 +397,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                     DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                     GWEN_Memory_dealloc(binbuffer);
                     GWEN_Buffer_free(vbuf);
-                    return 1;
+                    return err;
                   }
                 }
                 if (dbflags & GWEN_DB_FLAGS_QUOTE_VARNAMES) {
@@ -406,7 +406,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                     DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                     GWEN_Memory_dealloc(binbuffer);
                     GWEN_Buffer_free(vbuf);
-                    return 1;
+                    return err;
                   }
                 }
                 GWEN_FASTBUFFER_WRITEFORCED(fb, err, n->data.dataName, -1);
@@ -414,7 +414,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                   DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                   GWEN_Memory_dealloc(binbuffer);
                   GWEN_Buffer_free(vbuf);
-                  return 1;
+                  return err;
                 }
                 if (dbflags & GWEN_DB_FLAGS_QUOTE_VARNAMES) {
                   GWEN_FASTBUFFER_WRITEBYTE(fb, err, '\"');
@@ -422,7 +422,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                     DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                     GWEN_Memory_dealloc(binbuffer);
                     GWEN_Buffer_free(vbuf);
-                    return 1;
+                    return err;
                   }
                 }
                 GWEN_FASTBUFFER_WRITEFORCED(fb, err, ((dbflags & GWEN_DB_FLAGS_USE_COLON)?": ":"="), -1);
@@ -430,7 +430,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                   DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                   GWEN_Memory_dealloc(binbuffer);
                   GWEN_Buffer_free(vbuf);
-                  return 1;
+                  return err;
                 }
                 namewritten=1;
               } /* if !namewritten */
@@ -441,7 +441,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                   DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                   GWEN_Memory_dealloc(binbuffer);
                   GWEN_Buffer_free(vbuf);
-                  return 1;
+                  return err;
                 }
               }
               values++;
@@ -451,7 +451,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                   DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                   GWEN_Memory_dealloc(binbuffer);
                   GWEN_Buffer_free(vbuf);
-                  return 1;
+                  return err;
                 }
               }
 
@@ -460,7 +460,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                 DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                 GWEN_Memory_dealloc(binbuffer);
                 GWEN_Buffer_free(vbuf);
-                return 1;
+                return err;
               }
 
               if (dbflags & GWEN_DB_FLAGS_QUOTE_VALUES) {
@@ -469,7 +469,7 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
                   DBG_INFO(GWEN_LOGDOMAIN, "called from here");
                   GWEN_Memory_dealloc(binbuffer);
                   GWEN_Buffer_free(vbuf);
-                  return 1;
+                  return err;
                 }
               }
             } /* if pvalue */
