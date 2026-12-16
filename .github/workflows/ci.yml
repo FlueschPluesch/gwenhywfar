@@ -414,9 +414,14 @@ jobs:
           pacman -S --noconfirm --needed "${MINGW_PACKAGE_PREFIX}-tools"
           .github/ci/msvc-deps.sh "$PWD/_deps" \
             gnutls libgcrypt gpg-error openssl
-          # The MSYS2 login profile resets PKG_CONFIG_PATH in every step,
-          # so the configure steps pass this one to configure instead.
-          echo "MSVC_PKG_CONFIG_PATH=$PWD/_deps/lib/pkgconfig" >>"$GITHUB_ENV"
+          # The MSYS2 login profile sets PKG_CONFIG_PATH to the pkg-config
+          # directories of MSYS2 in every step, so we must pass the
+          # prepared directory to ./configure in the configure steps, as
+          # PKG_CONFIG_PATH and also as PKG_CONFIG_LIBDIR, so that
+          # pkg-config does not look for a module missing there in the
+          # .pc files of MSYS2.
+          pc=$PWD/_deps/lib/pkgconfig
+          echo "MSVC_CONFIGURE_ARGS=PKG_CONFIG_PATH=$pc PKG_CONFIG_LIBDIR=$pc" >>"$GITHUB_ENV"
       - name: Build with --enable-error-on-warning
         if: ${{ !matrix.sanitizer_flags }}
         continue-on-error: true
@@ -424,7 +429,7 @@ jobs:
           mkdir _werror
           cd _werror
           ../configure $CONFIGURE_FLAGS --enable-error-on-warning \
-            ${MSVC_PKG_CONFIG_PATH:+PKG_CONFIG_PATH="$MSVC_PKG_CONFIG_PATH"}
+            $MSVC_CONFIGURE_ARGS
           make -k -j"$(getconf _NPROCESSORS_ONLN)"
       # ./configure needs the MSYS2 form of the runner's temp folder, so
       # convert it once for the Configure and pack steps.
@@ -437,7 +442,7 @@ jobs:
         if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
         run: >-
           ./configure --prefix="$GWEN_PREFIX" $CONFIGURE_FLAGS
-          ${MSVC_PKG_CONFIG_PATH:+PKG_CONFIG_PATH="$MSVC_PKG_CONFIG_PATH"}
+          $MSVC_CONFIGURE_ARGS
       - name: Build
         id: build
         if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
