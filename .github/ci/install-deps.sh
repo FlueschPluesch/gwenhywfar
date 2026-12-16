@@ -43,6 +43,13 @@ case "$(uname -s)" in
         *) echo "No Homebrew packages known for '$g'" >&2; exit 1 ;;
       esac
     done
+    # brew install by default always upgrades the outdated formulae of the
+    # runner image. For Intel hosts, Homebrew no longer caches prebuilt
+    # packages, so it builds them from source, together with build
+    # dependencies such as Python. Install only the missing formulae, here
+    # and in the later steps.
+    export HOMEBREW_NO_INSTALL_UPGRADE=1
+    echo "HOMEBREW_NO_INSTALL_UPGRADE=1" >>"$GITHUB_ENV"
     # shellcheck disable=SC2086
     brew install --quiet $pkgs $openssl
     # Makefile.cvs calls "libtoolize", which Homebrew installs as
