@@ -231,11 +231,17 @@ jobs:
       # The CI of projects that build on Gwenhywfar uses the installation.
       # The artifact zip loses symlinks and permissions, so pack it with tar.
       - name: Pack the installation
+        id: pack
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/gwenhywfar.tar.gz" gwenhywfar
+        run: |
+          # The libtool files must not name versioned Homebrew paths.
+          if [ "$RUNNER_OS" = macOS ]; then
+            .github/ci/homebrew-opt-paths.sh "$RUNNER_TEMP/gwenhywfar"
+          fi
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/gwenhywfar.tar.gz" gwenhywfar
       - name: Upload the installation
         id: upload
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.GWEN_ARTIFACT }}
