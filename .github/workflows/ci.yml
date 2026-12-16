@@ -174,6 +174,8 @@ jobs:
       CONFIGURE_FLAGS: >-
         --disable-network-checks --enable-testcode
         --with-tls=${{ matrix.tls || 'gnutls' }}
+      # The install-deps.sh argument for the TLS library
+      GWEN_INSTALL_DEPS: ${{ matrix.tls == 'openssl' && (matrix.openssl || 'openssl') || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -181,8 +183,7 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: >-
-          .github/ci/install-deps.sh ${{ matrix.guis }}
-          ${{ matrix.tls == 'openssl' && (matrix.openssl || 'openssl') || '' }}
+          .github/ci/install-deps.sh ${{ matrix.guis }} $GWEN_INSTALL_DEPS
       - name: Bootstrap
         id: bootstrap
         run: make -f Makefile.cvs
@@ -250,7 +251,9 @@ jobs:
           MATRIX: ${{ toJSON(matrix) }}
         run: >-
           jq -c --arg job "$GITHUB_JOB" --arg artifact "$GWEN_ARTIFACT"
-          '. + {job: $job, artifact: $artifact}' <<<"$MATRIX"
+          --arg install_deps "$GWEN_INSTALL_DEPS" --arg pacboy "$GWEN_PACBOY"
+          '. + {job: $job, artifact: $artifact, install_deps: $install_deps,
+          pacboy: $pacboy}' <<<"$MATRIX"
           >"$RUNNER_TEMP/variant-$GWEN_ARTIFACT.json"
       - &upload-description
         name: Upload the description
@@ -288,8 +291,8 @@ jobs:
 
   # Windows builds in the UCRT64 environment of MSYS2. The MinGW job uses
   # the gcc of MSYS2. The MSVC jobs compile with cl.exe from Visual Studio
-  # and link against the MinGW-built GnuTLS and libgcrypt of MSYS2. The
-  # clang job builds in the CLANG64 environment.
+  # and link against the MinGW-built libraries of MSYS2. The clang job
+  # builds in the CLANG64 environment.
   autotools-msys2:
     name: >-
       autotools-msys2 (${{ matrix.os }}, ${{ matrix.msystem }},
@@ -367,6 +370,11 @@ jobs:
         --disable-network-checks --enable-testcode --with-guis=none
         --with-tls=${{ matrix.tls || 'gnutls' }}
       GWEN_ARTIFACT: gwenhywfar-autotools-msys2-${{ matrix.os }}-${{ matrix.msystem }}-${{ matrix.cc }}${{ format('-{0}', matrix.openssl || matrix.tls || 'gnutls') }}${{ matrix.sanitizer_flags && '-sanitizers' || '' }}
+      # The MSYS2 packages of the libraries that Gwenhywfar links against;
+      # gct-tool uses OpenSSL in the GnuTLS builds as well.
+      GWEN_PACBOY: >-
+        ${{ matrix.tls != 'openssl' && 'gnutls:p' || '' }}
+        openssl:p libgcrypt:p libgpg-error:p
     steps:
       - name: Keep line endings
         shell: pwsh
@@ -388,8 +396,7 @@ jobs:
           install: make
           pacboy: >-
             toolchain:p autotools:p pkgconf:p gettext-tools:p cmake:p
-            gnutls:p libgcrypt:p libgpg-error:p
-            ${{ matrix.tls == 'openssl' && 'openssl:p' || '' }}
+            ${{ env.GWEN_PACBOY }}
       - name: Bootstrap
         id: bootstrap
         run: make -f Makefile.cvs
@@ -412,8 +419,8 @@ jobs:
           # MSVC import libraries, headers and pkg-config files of the
           # MinGW-built libraries, in a prefix of their own.
           pacman -S --noconfirm --needed "${MINGW_PACKAGE_PREFIX}-tools"
-          .github/ci/msvc-deps.sh "$PWD/_deps" \
-            gnutls libgcrypt gpg-error openssl
+          .github/ci/msvc-deps.sh "$PWD/_deps" libgcrypt gpg-error openssl \
+            ${{ matrix.tls != 'openssl' && 'gnutls' || '' }}
           # The MSYS2 login profile sets PKG_CONFIG_PATH to the pkg-config
           # directories of MSYS2 in every step, so we must pass the
           # prepared directory to ./configure in the configure steps, as
@@ -494,8 +501,11 @@ jobs:
             test/installcheck/*.log
 
   # Lists the uploaded installations in the "variants" artifact: one
-  # entry per build, with its matrix entry, its job and the name of its
-  # installation artifact.
+  # entry per build, with its matrix entry, its job, the name of its
+  # installation artifact, and what a build against the installation
+  # needs: "install_deps" lists the extra arguments of install-deps.sh,
+  # "pacboy" the MSYS2 packages of the libraries that Gwenhywfar links
+  # against.
   variants:
     needs: [autotools, autotools-msys2]
     if: ${{ !cancelled() }}
